@@ -8,6 +8,13 @@ import torchvision
 import torch
 
 
+def _map_rgb(image, operation, *args, **kwargs):
+    """Apply an already sampled operation to a single image or an aligned RGB pair."""
+    if isinstance(image, tuple):
+        return tuple(operation(view, *args, **kwargs) for view in image)
+    return operation(image, *args, **kwargs)
+
+
 class Compose(object):
     # Composes segtransforms: segtransform.Compose([segtransform.RandScale([0.5, 2.0]), segtransform.ToTensor()])
     def __init__(self, segtransform):
@@ -15,12 +22,10 @@ class Compose(object):
 
     def __call__(self, image, label):
         for t in self.segtransform:
-            if isinstance(t, torchvision.transforms.ToTensor) or isinstance(t, torchvision.transforms.Normalize):
+            if isinstance(t, (torchvision.transforms.ToTensor, torchvision.transforms.Normalize)):
+                image = _map_rgb(image, t)
                 if isinstance(t, torchvision.transforms.ToTensor):
-                    image = t(image)
                     label = t(label)
-                else:
-                    image = t(image)
             else:
                 image, label = t(image, label)
 
@@ -77,7 +82,7 @@ class Resize(object):
         self.size = size
 
     def __call__(self, image, label):
-        image = cv2.resize(image, self.size[::-1], interpolation=cv2.INTER_LINEAR)
+        image = _map_rgb(image, cv2.resize, self.size[::-1], interpolation=cv2.INTER_LINEAR)
         label = cv2.resize(label, self.size[::-1], interpolation=cv2.INTER_NEAREST)
         return image, label
 
@@ -200,8 +205,10 @@ class RandRotate(object):
             angle = self.rotate[0] + (self.rotate[1] - self.rotate[0]) * random.random()
             h, w = label.shape
             matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1)
-            image = cv2.warpAffine(image, matrix, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
-                                   borderValue=self.padding)
+            image = _map_rgb(
+                image, cv2.warpAffine, matrix, (w, h), flags=cv2.INTER_LINEAR,
+                borderMode=cv2.BORDER_CONSTANT, borderValue=self.padding,
+            )
             label = cv2.warpAffine(label, matrix, (w, h), flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT,
                                    borderValue=self.ignore_label)
         return image, label
@@ -213,7 +220,7 @@ class RandomHorizontalFlip(object):
 
     def __call__(self, image, label):
         if random.random() < self.p:
-            image = cv2.flip(image, 1)
+            image = _map_rgb(image, cv2.flip, 1)
             label = cv2.flip(label, 1)
         return image, label
 
@@ -224,7 +231,7 @@ class RandomVerticalFlip(object):
 
     def __call__(self, image, label):
         if random.random() < self.p:
-            image = cv2.flip(image, 0)
+            image = _map_rgb(image, cv2.flip, 0)
             label = cv2.flip(label, 0)
         return image, label
 
@@ -235,7 +242,7 @@ class RandomGaussianBlur(object):
 
     def __call__(self, image, label):
         if random.random() < 0.5:
-            image = cv2.GaussianBlur(image, (self.radius, self.radius), 0)
+            image = _map_rgb(image, cv2.GaussianBlur, (self.radius, self.radius), 0)
         return image, label
 
 

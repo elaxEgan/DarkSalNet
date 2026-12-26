@@ -5,10 +5,10 @@ import numpy as np
 import pdb, os, argparse
 # from scipy import misc
 import time
-import cv2
 import imageio
 from model.dark_sal_all import DarkSalNet
 
+from utils1.color import rgb_to_lab
 from utils1.data import test_dataset
 from torchvision import transforms
 
@@ -42,25 +42,7 @@ thresholds = np.arange(256) / 255  # 阈值从0到255
 
 # thresholds = [0.5]
 
-def rgb_to_lab(rgb_img):
 
-    rgb_img = rgb_img.permute(0, 2, 3, 1).cpu().numpy().astype(np.uint8)  # [B, H, W, C]
-
-    lab_images = []
-    for img in rgb_img:
-
-        lab = cv2.cvtColor(img, cv2.COLOR_RGB2LAB)
-        lab_images.append(lab)
-
-
-    lab_images = np.stack(lab_images, axis=0)
-    lab_images = torch.tensor(lab_images).float()
-
-
-    lab_images = lab_images / 255.0
-
-
-    return lab_images
 def calculate_precision_recall(gt, res):
     for threshold in thresholds:
         # 将预测结果二值化

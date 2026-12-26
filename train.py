@@ -2,6 +2,7 @@ import torch
 import pdb, os, argparse
 from datetime import datetime
 from model.DarkSalNet import DarkSalNet
+from utils1.color import rgb_to_lab
 from utils1.data import get_loader
 from utils1.func import  AvgMeter, clip_gradient, adjust_lr
 import pytorch_iou
@@ -9,7 +10,6 @@ import pytorch_fm
 import random
 import numpy as np
 from loss.losses import *
-import cv2
 
 def set_seed(seed):
 
@@ -62,27 +62,6 @@ gt_root = '/home/dell/HJL/remote/datasets/ORSSD/train-labels/'
 
 train_loader = get_loader(image_root, gt_res_root, gt_root, batchsize=opt.batchsize, trainsize=opt.trainsize)
 total_step = len(train_loader)
-
-
-def rgb_to_lab(rgb_img):
-
-    rgb_img = rgb_img.detach().permute(0, 2, 3, 1).cpu().numpy().astype(np.uint8)  # [B, H, W, C]
-
-    lab_images = []
-    for img in rgb_img:
-
-        lab = cv2.cvtColor(img, cv2.COLOR_RGB2LAB)
-        lab_images.append(lab)
-
-
-    lab_images = np.stack(lab_images, axis=0)
-    lab_images = torch.tensor(lab_images).float()
-
-
-    lab_images = lab_images / 255.0
-
-
-    return lab_images
 
 
 def init_loss():

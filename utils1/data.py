@@ -34,10 +34,9 @@ class SalObjDataset(data.Dataset):
         image2 = self.rgb_loader(self.images2[index])
         gt = self.binary_loader(self.gts[index])
 
-        image, gts = self.img_transforms(np.array(image),np.array(gt))
-        image2,_ = self.img_transforms(np.array(image2),np.array(gt))
-        ##gt = gt.unsqueeze(0)
-
+        # Transform both RGB views and their mask with one set of random choices.
+        pair = (np.array(image), np.array(image2))
+        (image, image2), gts = self.img_transforms(pair, np.array(gt))
         return image, image2, gts
 
     def rgb_loader(self, path):
