@@ -34,13 +34,22 @@ python train.py
 
 ```
 
-## Model evaluation
-Download the trained LWMNet weights.
-Set the weight paths in inference.py.
-Run inference:
+## Saliency inference
+
+Use a full DarkSalNet checkpoint saved by `train.py` and a directory of low-light images with unique filename stems. The checkpoint includes both the backbone and CIDNet. No separate initialization weights, reference images or masks are needed.
+
+The CPU example was tested with PyTorch 2.7.1 and torchvision 0.22.1. Inference also uses NumPy, Pillow, OpenCV, einops and huggingface-hub. Replace the paths with your own.
+
+```bash
+python inference.py --checkpoint models/DarkSalNet/DarkSalNet_ORSSD_m.pth.49 \
+  --input-dir /path/to/low-light-images --output-dir results/Dark-ORSSD
 ```
-python inference.py
-```
+
+The script selects CUDA when available. Use `--device cpu` to run on CPU. The default input size is 256 × 256. Set `--testsize` to a positive multiple of 32 to change it.
+
+Each output is an 8-bit grayscale PNG at the original image size. The script resizes the main saliency logits (`Pre`), applies sigmoid and scales each map to the range 0–255. These values represent relative saliency within each image.
+
+**Reproducibility note.** Training and inference now center the OpenCV Lab color channels at 128 and normalize the hue angle once. Saturation and color contrast are computed per image. Re-evaluate checkpoints trained with the previous preprocessing before comparing metrics.
 
 ## Results
 

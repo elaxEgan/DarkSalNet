@@ -44,10 +44,10 @@ def conv_5_3_hook(module, input, output):
 
 
 class MobileNet(nn.Module):
-    def __init__(self):
+    def __init__(self, pretrained=True):
         super(MobileNet, self).__init__()
-        # self.mbv = shufflenet_v2_x2_0(pretrained=True).features
-        self.mbv = models.mobilenet_v3_large(pretrained=True).features
+        weights = models.MobileNet_V3_Large_Weights.IMAGENET1K_V1 if pretrained else None
+        self.mbv = models.mobilenet_v3_large(weights=weights).features
         self.mbv[1].register_forward_hook(conv_1_2_hook)
         self.mbv[3].register_forward_hook(conv_2_2_hook)
         self.mbv[6].register_forward_hook(conv_3_3_hook)
@@ -362,10 +362,12 @@ class TransBasicConv2d(nn.Module):
 
 
 class DarkSalNet(nn.Module):
-    def __init__(self, channel=32, cidnet_ckpt_path = '/home/dell/HJL/remote/work/HVI-DARK/models/fivek.pth'):
+    def __init__(self, channel=32,
+                 cidnet_ckpt_path='/home/dell/HJL/remote/work/HVI-DARK/models/fivek.pth',
+                 *, pretrained_backbone=True):
         super(DarkSalNet, self).__init__()
 
-        self.Encoder1 = MobileNet()
+        self.Encoder1 = MobileNet(pretrained=pretrained_backbone)
         self.Encoder2 = mobile_vit_small()
 
         self.Translayer1 = Reduction(16, channel)

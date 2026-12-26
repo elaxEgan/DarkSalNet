@@ -1,136 +1,88 @@
+"""Export a single-channel saliency PNG for each low-light image."""
+
+import argparse
+from pathlib import Path
+
+from PIL import Image
 import torch
 import torch.nn.functional as F
-
-import numpy as np
-import pdb, os, argparse
-# from scipy import misc
-import time
-import imageio
-from model.dark_sal_all import DarkSalNet
-
-from utils1.color import rgb_to_lab
-from utils1.data import test_dataset
+from torch.nn.modules.utils import consume_prefix_in_state_dict_if_present
 from torchvision import transforms
 
-torch.cuda.set_device(0)
-parser = argparse.ArgumentParser()
-parser.add_argument('--testsize', type=int, default=256, help='testing size')
-opt = parser.parse_args()
-
-#rest()
-
-dataset_path = '/home/dell/HJL/remote/datasets/'
-
-model = DarkSalNet()
-model.load_state_dict(torch.load('./models/DarkSalNet/DarkSalNet_ORSSD.pth.49'))
-
-model.cuda()
-model.eval()
-
-test_datasets = ['EORSSD']
-
-precisions = []
-recalls = []
-precision_list = []
-recall_list = []
-precision_total = []
-recall_total = []
-mae_total = []
-
-thresholds = np.arange(256) / 255  # 阈值从0到255
+from model.DarkSalNet import DarkSalNet
+from utils1.color import rgb_to_lab
 
 
-# thresholds = [0.5]
+def load_model(checkpoint, device):
+    # A full DarkSalNet checkpoint already includes MobileNet and CIDNet.
+    state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    if "state_dict" in state:
+        state = state["state_dict"]
+    consume_prefix_in_state_dict_if_present(state, "module.")
+    model = DarkSalNet(cidnet_ckpt_path=None, pretrained_backbone=False)
+    model.load_state_dict(state, strict=True)
+    return model.to(device).eval()
 
 
-def calculate_precision_recall(gt, res):
-    for threshold in thresholds:
-        # 将预测结果二值化
-        binary_res = (res > threshold).astype(int)
-        binary_gt = (gt > threshold).astype(int)
-
-        # 计算准确率和召回率
-        TP = np.sum((binary_gt == 1) & (binary_res == 1))
-        FP = np.sum((binary_gt == 0) & (binary_res == 1))
-        FN = np.sum((binary_gt == 1) & (binary_res == 0))
-        precision = TP / (TP + FP + 1e-10)
-        recall = TP / (TP + FN + 1e-10)
-
-        precisions.append(precision)
-        recalls.append(recall)
-
-    return precisions, recalls
+@torch.inference_mode()
+def predict_saliency(model, rgb, output_size):
+    """Return one uint8 saliency map at the source (height, width)."""
+    # The first output is Pre (saliency logits). The last is enhanced RGB.
+    logits = model(rgb, rgb_to_lab(rgb))[0]
+    if logits.ndim != 4 or logits.shape[:2] != (1, 1):
+        raise ValueError(f"Expected one single-channel prediction, got {logits.shape}")
+    resized = F.interpolate(logits, size=output_size, mode="bilinear", align_corners=False)
+    if not torch.isfinite(resized).all():
+        raise ValueError("The saliency prediction contains non-finite values.")
+    scores = resized[0, 0].sigmoid()
+    low, high = scores.aminmax()
+    scores = (scores - low) / (high - low + 1e-8)
+    return scores.mul(255).round().to(torch.uint8).cpu().numpy()
 
 
-def calculate_fbeta(precisions, recalls, beta):
-    fbeta_list = []
-    for precision, recall in zip(precisions, recalls):
-        if precision + recall != 0:
-            fbeta = (1 + beta ** 2) * (precision * recall) / ((beta ** 2 * precision) + recall)
-            fbeta_list.append(fbeta)
-        else:
-            fbeta_list.append(0.0)
-    return fbeta_list
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkpoint", type=Path, required=True, help="Full DarkSalNet state dict")
+    parser.add_argument("--input-dir", type=Path, required=True, help="Folder of low-light images")
+    parser.add_argument("--output-dir", type=Path, required=True, help="Folder for grayscale PNGs")
+    parser.add_argument("--testsize", type=int, default=256, help="Square input size (multiple of 32)")
+    parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    args = parser.parse_args(argv)
+
+    if not args.checkpoint.is_file():
+        parser.error(f"Checkpoint does not exist: {args.checkpoint}")
+    if not args.input_dir.is_dir():
+        parser.error(f"Input directory does not exist: {args.input_dir}")
+    if args.input_dir.resolve() == args.output_dir.resolve():
+        parser.error("Use a separate output directory to protect input images.")
+    if args.testsize <= 0 or args.testsize % 32:
+        parser.error("--testsize must be a positive multiple of 32")
+    device = torch.device(args.device)
+    if device.type == "cuda" and not torch.cuda.is_available():
+        parser.error("CUDA is unavailable. Use --device cpu.")
+
+    extensions = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
+    images = sorted(p for p in args.input_dir.iterdir()
+                    if p.is_file() and p.suffix.lower() in extensions)
+    if not images:
+        parser.error(f"No supported images found in {args.input_dir}")
+    if len({p.stem.casefold() for p in images}) != len(images):
+        parser.error("Input filenames must have unique stems to avoid overwriting maps.")
+
+    model = load_model(args.checkpoint, device)
+    preprocess = transforms.Compose([
+        transforms.Resize((args.testsize, args.testsize)),
+        transforms.ToTensor(),
+    ])
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    for path in images:
+        with Image.open(path) as image:
+            size = (image.height, image.width)
+            rgb = preprocess(image.convert("RGB")).unsqueeze(0).to(device)
+        saliency = predict_saliency(model, rgb, size)
+        Image.fromarray(saliency).save(args.output_dir / f"{path.stem}.png")
+    print(f"Saved {len(images)} saliency maps to {args.output_dir}")
 
 
-def calculate_E(res, gt):
-    H, W = gt.shape
-    E = 0
-    for x in range(H):
-        for y in range(W):
-            E += 1.0 / (1 + np.exp(-(np.abs(res[x, y] - gt[x, y]))))
-    E /= H * W
-    return E
-
-
-def calculate_mae(S, GT):
-    H, W = S.shape
-    mae = (1 / (W * H)) * np.sum(np.abs(S - GT))
-    return mae
-
-transform = transforms.Compose([
-    transforms.Grayscale(num_output_channels=1),  # 转为单通道灰度
-    transforms.ToTensor(),  # 转为张量并归一化到 [0, 1]
-])
-
-
-for dataset in test_datasets:
-    save_path = './results/' + 'Dark-' + dataset + '/'
-    if not os.path.exists(save_path):
-        os.makedirs(save_path)
-
-    image_root = dataset_path + dataset + '/Dark/high/test-images/'
-    image2_root = dataset_path + dataset +'/test-images/'
-    gt_root = dataset_path + dataset + '/test-labels/'
-    test_loader = test_dataset(image_root, image2_root, gt_root, opt.testsize)
-    time_sum = 0
-    for i in range(test_loader.size):
-        image, image2, gt, name = test_loader.load_data()
-
-
-        gt = np.asarray(gt, np.float32)
-        gt /= (gt.max() + 1e-8)
-        image = image.cuda()
-        image2 = image2.cuda()
-        time_start = time.time()
-
-        lab = rgb_to_lab(image)
-        Pre, Pre1, Pre2, Pre3, Pre4, Pre_sig, Pre1_sig, Pre2_sig, Pre3_sig, Pre4_sig, output_rgb, all_dict = model(
-            image, lab)
-
-        time_end = time.time()
-        time_sum = time_sum + (time_end - time_start)
-        res = F.interpolate(output_rgb, size=gt.shape, mode='bilinear', align_corners=False)
-        res = res.sigmoid().data.cpu().numpy().squeeze()
-        res = np.transpose(res, (1,2,0))
-        res = (res - res.min()) / (res.max() - res.min() + 1e-8)
-
-
-
-        res = (res * 255).astype(np.uint8)
-        imageio.imsave(save_path + name, res)
-        if i == test_loader.size - 1:
-            print('Running time {:.5f}'.format(time_sum / test_loader.size))
-            print('Average speed: {:.4f} fps'.format(test_loader.size / time_sum))
-
-    
+if __name__ == "__main__":
+    main()

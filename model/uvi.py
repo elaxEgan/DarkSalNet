@@ -145,22 +145,17 @@ class RGB_UVI(nn.Module):
         return rgb
 
     def lab_to_uvi(self, lab_img):
-        # Extract a* and b* from Lab
-        lab_img = lab_img.permute(0, 3, 1, 2)
-        a_star = lab_img[:, 1, :, :]
-        b_star = lab_img[:, 2, :, :]
+        # rgb_to_lab returns OpenCV's 8-bit Lab encoding divided by 255.
+        # Neutral a* and b* are both stored as 128 in that encoding.
+        a_star = lab_img[..., 1] * 255.0 - 128.0
+        b_star = lab_img[..., 2] * 255.0 - 128.0
 
-        # Calculate H and S
-        H_lab = torch.atan2(b_star, a_star) / (2 * pi)  # Color angle (Hue)
-        S_lab = torch.sqrt(a_star ** 2 + b_star ** 2)  # Saturation
-
-        # Normalize H and S to [0, 1]
-        H_lab = H_lab / (2 * pi)
-        S_lab = S_lab / (S_lab.max() + 1e-8)
-
-        # You can add a fusion mechanism here to combine these with existing H and S from HVI
-
-        return H_lab, S_lab, a_star, b_star
+        # Express the hue angle in turns exactly once, wrapping negative angles.
+        hue = (torch.atan2(b_star, a_star) / (2 * pi)).remainder(1.0)
+        chroma = torch.hypot(a_star, b_star)
+        peak = chroma.amax(dim=(-2, -1), keepdim=True)
+        saturation = chroma / peak.clamp_min(1e-8)
+        return hue, saturation, a_star, b_star
 
     def color_contrast(self, a, b, kernel_size=5):
         pad = kernel_size // 2
@@ -170,12 +165,15 @@ class RGB_UVI(nn.Module):
         diff = (a - a_mean)**2 + (b - b_mean)**2
         C_ab = torch.sqrt(diff + 1e-6)
 
-        C_ab = (C_ab - C_ab.min()) / (C_ab.max() - C_ab.min() + 1e-6 )
+        # Keep Lab contrast independent of the other images in the batch.
+        low = C_ab.amin(dim=(-2, -1), keepdim=True)
+        high = C_ab.amax(dim=(-2, -1), keepdim=True)
+        C_ab = (C_ab - low) / (high - low + 1e-6)
         return C_ab.unsqueeze(1)
 
     def forward(self, rgb_img, lab_img):
 
-        H_lab, S_lab, a, b = self.lab_to_uvi(lab_img.cuda())  # Convert Lab to H and S
+        H_lab, S_lab, a, b = self.lab_to_uvi(lab_img.to(rgb_img.device))
         hvi_features = self.UVIT(rgb_img, H_lab, S_lab, a, b)
 
         return hvi_features
