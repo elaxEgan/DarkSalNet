@@ -14,15 +14,6 @@
 ## Datasets
 The synthetic dataset will be made available after the publication.
 
-## Resources
-
-🔗 **Pretrained Weights**  
-- [Download DarkSalNet Weights (Baidu)](https://pan.baidu.com/s/1FcqegbFOtavmv4FZLpipEg&pwd=)  
-
-🔗 **Saliency Maps**  
-- [Download Saliency Maps (Baidu)](https://pan.baidu.com/s/1E5RBCvGUhaOTOUmxoOVFKA&pwd=)  
-
-
 ---
 ## Model train
 
